@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JobRadar Powerhouse</title>
+  <style>
+    :root { --bg:#f4f6f9; --card:#fff; --ink:#172437; --muted:#5a6b7f; --accent:#175b9c; --border:#dce3ec; --badge:#eaf2fb; }
+    * { box-sizing:border-box; }
+    body { font:15px/1.5 system-ui,-apple-system,sans-serif; max-width:1160px; margin:28px auto; padding:0 18px; background:var(--bg); color:var(--ink); }
+    header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; }
+    h1 { margin:0; font-size:1.5rem; }
+    .sub { color:var(--muted); margin:2px 0 0; font-size:0.9rem; }
+    .toolbar, .panel { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:14px; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    input, select, button { font:inherit; padding:8px 11px; border:1px solid var(--border); border-radius:7px; background:#fff; }
+    button { cursor:pointer; background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
+    button.secondary, a.secondary { background:#fff; color:var(--ink); border:1px solid var(--border); padding:8px 11px; border-radius:7px; text-decoration:none; font-weight:600; }
+    button:disabled { opacity:0.6; cursor:not-allowed; }
+    .stats { font-size:0.9rem; color:var(--muted); margin-left:auto; }
+    article { background:var(--card); border:1px solid var(--border); padding:16px 18px; margin-bottom:10px; border-radius:10px; }
+    article h2 { margin:0 0 6px; font-size:1.1rem; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .badge { font-size:0.75rem; background:var(--badge); color:var(--accent); padding:2px 8px; border-radius:999px; font-weight:600; }
+    .meta { color:var(--muted); font-size:0.9rem; margin:4px 0; }
+    .ai { background:#f7fafc; border-left:3px solid var(--accent); padding:6px 10px; margin:8px 0; font-size:0.9rem; }
+    .actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:10px; }
+    a.btn { color:var(--accent); font-weight:600; text-decoration:none; }
+    a.btn:hover { text-decoration:underline; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px; margin-top:8px; }
+    details summary { cursor:pointer; font-weight:600; }
+    table { width:100%; border-collapse:collapse; margin-top:10px; font-size:0.88rem; }
+    th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>JobRadar Powerhouse</h1>
+      <p class="sub">Async ATS + Workday + JobSpy (LinkedIn/Indeed/Naukri) + AI Insights</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button id="scanBtn">Power Scan</button>
+      <button id="refreshBtn" class="secondary">Refresh</button>
+      <a href="/api/export.csv" class="secondary">Export CSV</a>
+    </div>
+  </header>
+
+  <div id="msg" class="sub" style="margin-bottom:10px"></div>
+
+  <div class="toolbar">
+    <input id="filter" placeholder="Search company, title, skill, or source..." style="flex:1;min-width:220px">
+    <select id="statusFilter"><option value="All">All Statuses</option></select>
+    <input id="minScore" type="number" min="0" max="100" value="0" style="width:95px" title="Minimum score %">
+    <span class="stats" id="stats"></span>
+  </div>
+
+  <div class="panel" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input id="discoverInput" placeholder="Auto-discover any company name or https://career-site-url..." style="flex:1;min-width:260px">
+    <button id="discoverBtn">Auto-Discover &amp; Enable</button>
+  </div>
+
+  <details class="panel">
+    <summary>Manual Board Configuration &amp; Active Sources</summary>
+    <div class="grid">
+      <input id="cName" placeholder="Company Name (e.g. Stripe)">
+      <select id="cAdapter">
+        <option value="greenhouse">greenhouse</option>
+        <option value="lever">lever</option>
+        <option value="ashby">ashby</option>
+        <option value="smartrecruiters">smartrecruiters</option>
+        <option value="workday">workday</option>
+        <option value="web">web</option>
+      </select>
+      <input id="cBoard" placeholder="Board slug, tenant/wdX/site, or https://...">
+      <button id="addCompBtn">Save &amp; Enable</button>
+    </div>
+    <table><thead><tr><th>Company</th><th>Adapter</th><th>Board</th><th>Enabled</th><th>Last Result</th></tr></thead><tbody id="compBody"></tbody></table>
+  </details>
+
+  <main id="jobs"></main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let jobs = [], statuses = [];
+    let timer = null;
+
+    function el(tag, text) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function renderJobs() {
+      const q = $('filter').value.trim().toLowerCase();
+      const st = $('statusFilter').value;
+      const minS = Number($('minScore').value || 0);
+      const filtered = jobs.filter(j =>
+        (st === 'All' || j.status === st) &&
+        j.score >= minS &&
+        (!q || `${j.company} ${j.title} ${j.skills} ${j.source_type || ''}`.toLowerCase().includes(q))
+      );
+      $('stats').textContent = `${filtered.length} of ${jobs.length} jobs`;
+      const frag = document.createDocumentFragment();
+      for (const j of filtered) {
+        const card = el('article');
+        const h2 = el('h2', j.title);
+        if (j.source_type) {
+          const b = el('span', j.source_type);
+          b.className = 'badge';
+          h2.append(b);
+        }
+        card.append(h2);
+        const m1 = el('div', `${j.company} · ${j.location || 'Unknown'} · ${j.score}% skill match · ${j.employment}`);
+        m1.className = 'meta';
+        const m2 = el('div', `Posted: ${j.posted || 'Not disclosed'} | Experience: ${j.experience}`);
+        m2.className = 'meta';
+        card.append(m1, m2);
+        if (j.skills) card.append(el('div', `Matched/Required: ${j.skills}`));
+        if (j.missing) card.append(el('div', `Missing: ${j.missing}`));
+        if (j.ai_reason) {
+          const ai = el('div', `AI Insight: ${j.ai_reason}`);
+          ai.className = 'ai';
+          card.append(ai);
+        }
+
+        const row = el('div');
+        row.className = 'actions';
+        try {
+          if (new URL(j.url).protocol === 'https:') {
+            const link = el('a', 'Apply on career site →');
+            link.className = 'btn';
+            link.href = j.url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            row.append(link);
+          }
+        } catch {}
+
+        const sel = el('select');
+        for (const s of statuses) {
+          const opt = el('option', s);
+          opt.selected = s === j.status;
+          sel.append(opt);
+        }
+        sel.onchange = async () => {
+          const res = await fetch(`/api/jobs/${j.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: sel.value }),
+          });
+          if (!res.ok) {
+            sel.value = j.status;
+            $('msg').textContent = 'Failed to update status.';
+          } else {
+            j.status = sel.value;
+            $('msg').textContent = `Updated "${j.title}" to ${j.status}.`;
+          }
+        };
+        row.append(sel);
+        card.append(row);
+        frag.append(card);
+      }
+      $('jobs').replaceChildren(frag);
+    }
+
+    async function loadAll() {
+      const [jRes, cRes] = await Promise.all([fetch('/api/jobs'), fetch('/api/companies')]);
+      const jData = await jRes.json();
+      const cData = await cRes.json();
+      jobs = jData.jobs || [];
+      statuses = jData.statuses || [];
+      if ($('statusFilter').options.length <= 1) {
+        for (const s of statuses) $('statusFilter').append(el('option', s));
+      }
+      renderJobs();
+
+      const tbody = $('compBody');
+      tbody.replaceChildren();
+      for (const c of (cData.companies || []).slice(0, 80)) {
+        const tr = el('tr');
+        tr.append(el('td', c.name), el('td', c.adapter), el('td', c.board), el('td', c.enabled ? 'YES' : 'NO'), el('td', c.last_result));
+        tbody.append(tr);
+      }
+    }
+
+    $('scanBtn').onclick = async () => {
+      $('scanBtn').disabled = true;
+      $('msg').textContent = 'Running Power Scan (Async ATS + Workday + JobSpy)...';
+      try {
+        const res = await fetch('/api/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ include_jobspy: true, force: false }),
+        });
+        const data = await res.json();
+        $('msg').textContent = res.ok
+          ? `Power Scan complete: ${data.jobs_matched} matched (${data.ats_matched} ATS + ${data.jobspy_matched} JobSpy) across ${data.companies_scanned} boards.`
+          : (data.error || 'Scan failed');
+        await loadAll();
+      } finally {
+        $('scanBtn').disabled = false;
+      }
+    };
+
+    $('discoverBtn').onclick = async () => {
+      const target = $('discoverInput').value.trim();
+      if (!target) return;
+      $('discoverBtn').disabled = true;
+      $('msg').textContent = `Discovering board for "${target}"...`;
+      try {
+        const res = await fetch('/api/discover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target }),
+        });
+        const data = await res.json();
+        $('msg').textContent = res.ok
+          ? `Discovered ${data.name} -> ${data.adapter}:${data.board}. Click Power Scan!`
+          : (data.error || 'Discovery failed');
+        if (res.ok) { $('discoverInput').value = ''; await loadAll(); }
+      } finally {
+        $('discoverBtn').disabled = false;
+      }
+    };
+
+    $('addCompBtn').onclick = async () => {
+      const res = await fetch('/api/companies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: $('cName').value,
+          adapter: $('cAdapter').value,
+          board: $('cBoard').value,
+          enabled: true,
+        }),
+      });
+      const data = await res.json();
+      $('msg').textContent = res.ok ? 'Company saved. Click Power Scan!' : (data.error || 'Error saving company');
+      if (res.ok) { $('cName').value = ''; $('cBoard').value = ''; await loadAll(); }
+    };
+
+    $('refreshBtn').onclick = loadAll;
+    $('statusFilter').onchange = renderJobs;
+    $('minScore').oninput = renderJobs;
+    $('filter').oninput = () => { clearTimeout(timer); timer = setTimeout(renderJobs, 120); };
+
+    loadAll();
+  </script>
+</body>
+</html>

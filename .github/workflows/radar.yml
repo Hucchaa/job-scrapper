@@ -1,0 +1,50 @@
+name: JobRadar Autonomous Scan
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-scrapper
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run autonomous scan
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python radar.py
+          python -c "import csv, sqlite3; conn=sqlite3.connect('jobradar.db'); rows=conn.execute('SELECT company,title,location,score,status,employment,experience,posted,source_type,skills,missing,ai_reason,url,first_seen FROM jobs ORDER BY score DESC').fetchall(); w=csv.writer(open('jobradar_export.csv','w',newline='',encoding='utf-8')); w.writerow(['company','title','location','score','status','employment','experience','posted','source_type','skills','missing','ai_reason','url','first_seen']); w.writerows(rows)"
+
+      - name: Upload scan results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jobradar-results
+          path: |
+            jobradar_export.csv
+            jobradar.db
+          retention-days: 14

@@ -1,0 +1,8 @@
+.env
+*.pem
+*credentials*.json
+__pycache__/
+.pytest_cache/
+jobradar.db
+jobradar.db-wal
+jobradar.db-shm
